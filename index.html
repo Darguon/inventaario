@@ -41,6 +41,8 @@ p{margin:0 0 12px}
 #prog{display:flex;justify-content:space-between;font-size:15px;gap:12px}
 #tag{flex:1 1 auto;min-height:118px;overflow:auto;background:var(--tag);color:var(--tagink);border-radius:6px;padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;gap:8px}
 #name{font-size:clamp(20px,6vw,27px);line-height:1.12;font-weight:750;overflow-wrap:anywhere}
+#top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+#web{flex:none;width:48px;height:48px;margin:-6px -8px 0 0;display:grid;place-items:center;color:inherit;border-radius:12px;background:#14141314;-webkit-tap-highlight-color:transparent}
 #meta{display:flex;flex-wrap:wrap;gap:2px 18px;font-size:15px}
 #meta b{font-size:18px}
 #entry{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px;min-height:58px}
@@ -84,7 +86,7 @@ dialog button{width:100%;margin-top:8px}
   <section id="count" hidden>
     <div id="prog"><span id="phase"></span><span id="num"></span></div>
     <div id="bar"><div id="fill"></div></div>
-    <div id="tag"><div id="name"></div><div id="meta"></div></div>
+    <div id="tag"><div id="top"><div id="name"></div><a id="web" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/></svg></a></div><div id="meta"></div></div>
     <div id="entry"><span class="soft" id="hint"></span><span id="buf" aria-live="polite"></span></div>
     <button id="match"></button>
     <div id="pad">
@@ -266,6 +268,8 @@ function drawCount(){
   $('num').textContent=`Laskettu ${handled} / ${queue.length}`;
   $('fill').style.width=(queue.length?100*handled/queue.length:0)+'%';
   $('name').textContent=x.name;
+  $('web').href='https://www.google.com/search?q='+encodeURIComponent(x.name);
+  $('web').setAttribute('aria-label',`Hae netistä: ${x.name}`);
   const bits=[['Saldo',stockText(x)],['Hinta',x.r[PRICE]+' €']];
   if(num(x.r[RES]))bits.push(['Varattu',x.r[RES]+' kpl']);
   if(p)bits.push(['Viimeksi '+day(p.at),p.n+' kpl']);

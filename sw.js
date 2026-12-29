@@ -1,6 +1,6 @@
 // Säilyttää apin tiedostot puhelimessa, jotta se avautuu ilman nettiä.
 // Kasvata numeroa aina, kun jokin tiedosto muuttuu.
-const CACHE = 'inventaario-5';
+const CACHE = 'inventaario-6';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
