@@ -101,6 +101,7 @@ dialog button{width:100%;margin-top:8px}
   <section id="done" hidden>
     <h1 id="doneh"></h1><p id="donep"></p>
     <button id="redo" class="main">Käy ohitetut läpi</button>
+    <button id="back">Jatka tavallista laskentaa</button>
   </section>
 
   <section id="list" hidden>
@@ -114,6 +115,12 @@ dialog button{width:100%;margin-top:8px}
     <p id="info"></p>
     <p id="msg" role="status"></p>
     <p id="home" class="soft" hidden>Lisää appi ensin Koti-valikkoon (Safarin jakopainike, sitten Lisää Koti-valikkoon) ja tuo lista vasta sieltä avatussa apissa. Safari ja Koti-valikon appi säilyttävät tietonsa erikseen.</p>
+    <div id="chk" hidden>
+      <h2>Tarkistuslista</h2>
+      <p class="soft" id="chkinfo"></p>
+      <button id="chkcsv" class="main">Tallenna tarkistettujen saldot (CSV)</button>
+      <button id="chkon"></button>
+    </div>
     <div id="out" hidden>
       <h2>Vie Exceliin</h2>
       <p class="soft" id="left"></p>
@@ -128,7 +135,7 @@ dialog button{width:100%;margin-top:8px}
       <button id="bkcopy">Kopioi varmuuskopio tekstinä</button>
     </div>
     <h2>Tuo uusi lista</h2>
-    <p class="soft">Kopioi MyCashflow'n raportti Stock Balances and Prices ja liitä se tähän, tai valitse raportti tekstitiedostona. Myös varmuuskopio ja MyCashflow'n ID-tiedosto (CSV) tuodaan tästä.</p>
+    <p class="soft">Kopioi MyCashflow'n raportti Stock Balances and Prices ja liitä se tähän, tai valitse raportti tekstitiedostona. Myös varmuuskopio, tarkistuslista ja MyCashflow'n ID-tiedosto (CSV) tuodaan tästä.</p>
     <textarea id="paste" aria-label="Liitä raportti"></textarea>
     <button id="imp" class="main">Tuo liitetty teksti</button>
     <label class="soft" for="file">Tai valitse tiedosto</label>
@@ -159,6 +166,7 @@ let counts=load('counts',{});    // avain -> {n, at}
 let skipped=load('skipped',{});  // avain -> 1
 let prev=load('prev',{});        // edellisen inventaarion määrät: avain -> {n, at}
 let ids=load('ids',null);        // MyCashflow'n tunnisteet: {p:[[id,nimi]], m:{avain:id}, at}, m = käsin valitut
+let check=load('check',null);    // tarkistuslista: {title, keys[], done{}, skip{}, on, miss[]}
 let ui=load('ui',{});            // {cur, qpos, buf, view}
 let bak=load('bak',{at:0,n:0});   // viimeisin varmuuskopio ja muutokset sen jälkeen
 const saveUi=()=>store('ui',ui);
@@ -190,11 +198,19 @@ function derive(){
   const show=items.filter(x=>x.shown);
   queue=[...show.filter(x=>x.stock>0),...show.filter(x=>x.stock===null||x.stock<0)];
   plus=show.filter(x=>x.stock>0).length;
+  checkSet=new Set(check?.keys||[]);
+  base=queue;
+  if(check?.on)queue=items.filter(x=>checkSet.has(x.key));
   matchIds();
 }
+var checkSet,base;
+// Tarkistuslistan tuote kysytään uudelleen, vaikka sillä olisi jo laskettu määrä. Vanha määrä jää, kunnes uusi tallennetaan.
+const chk=x=>!!check?.on&&checkSet.has(x.key);
+const isDone=x=>!!(chk(x)?check.done:counts)[x.key];
+const isSkip=x=>!!(chk(x)?check.skip:skipped)[x.key];
 var plus=0;
 function fold(s){return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
-const open=x=>!counts[x.key]&&!skipped[x.key];
+const open=x=>!isDone(x)&&!isSkip(x);
 function nextOpen(from){
   for(let i=0;i<queue.length;i++){const x=queue[(from+i)%queue.length];if(open(x))return x}
   return null;
@@ -262,10 +278,10 @@ function drawCount(){
   $('count').hidden=!x;$('done').hidden=!!x;
   if(!x)return drawDone();
   const i=queue.indexOf(x),c=counts[x.key],p=prev[x.key];
-  const handled=queue.filter(q=>counts[q.key]).length;
+  const handled=queue.filter(isDone).length;
   const inPlus=i<plus;
-  $('phase').textContent=i<0?'Haettu tuote':inPlus?`Plussasaldot ${i+1} / ${plus}`:`Miinus ja puuttuvat ${i-plus+1} / ${queue.length-plus}`;
-  $('num').textContent=`Laskettu ${handled} / ${queue.length}`;
+  $('phase').textContent=i<0?'Haettu tuote':check?.on?`Tarkistuslista ${i+1} / ${queue.length}`:inPlus?`Plussasaldot ${i+1} / ${plus}`:`Miinus ja puuttuvat ${i-plus+1} / ${queue.length-plus}`;
+  $('num').textContent=`${check?.on?'Tarkistettu':'Laskettu'} ${handled} / ${queue.length}`;
   $('fill').style.width=(queue.length?100*handled/queue.length:0)+'%';
   $('name').textContent=x.name;
   $('web').href='https://www.google.com/search?q='+encodeURIComponent(x.name);
@@ -276,19 +292,20 @@ function drawCount(){
   if(!x.shown)bits.push(['Kaupassa','ei näy']);
   if(x.id)bits.push(['ID',x.id]);
   $('meta').replaceChildren(...bits.map(([a,b])=>{const s=document.createElement('span'),e=document.createElement('b');s.append(a+' ');e.textContent=b;s.append(e);return s}));
-  $('hint').textContent=c?`Tallennettu ${c.n} kpl. Voit korjata määrän.`:skipped[x.key]?'Ohitettu aiemmin':bak.n>=50?`${bak.n} laskentaa ilman varmuuskopiota (Lista)`:'Laskettu määrä';
+  $('hint').textContent=c&&!isDone(x)?`Laskit aiemmin ${c.n} kpl. Tarkista uudelleen.`:c?`Tallennettu ${c.n} kpl. Voit korjata määrän.`:isSkip(x)?'Ohitettu aiemmin':bak.n>=50?`${bak.n} laskentaa ilman varmuuskopiota (Lista)`:'Laskettu määrä';
   $('buf').textContent=ui.buf||'–';
-  $('match').hidden=!(x.stock>=0&&x.stock!==null);
-  $('match').textContent=`Täsmää, ${x.stock} kpl`;
+  $('match').hidden=x.stock===null;
+  $('match').textContent=x.stock<0?'Hyllyssä 0 kpl':`Täsmää, ${x.stock} kpl`;
   $('save').disabled=sum(ui.buf)===null;
-  $('skip').textContent=c?'Poista merkintä':'Ohita';
+  $('skip').textContent=c&&isDone(x)?'Poista merkintä':'Ohita';
   $('prev').disabled=i===0;
 }
 function drawDone(){
-  const s=queue.filter(x=>skipped[x.key]&&!counts[x.key]).length;
+  const s=queue.filter(x=>isSkip(x)&&!isDone(x)).length;
+  $('back').hidden=!check?.on;
   if(!list){show('data');return}
-  $('doneh').textContent=s?`${s} tuotetta ohitettu`:'Kaikki laskettu';
-  $('donep').textContent=`Laskettu ${Object.keys(counts).length} tuotetta. Yksittäisen määrän voit korjata haun kautta.`;
+  $('doneh').textContent=s?`${s} tuotetta ohitettu`:check?.on?'Tarkistuslista käyty läpi':'Kaikki laskettu';
+  $('donep').textContent=check?.on?`Tarkistettu ${queue.filter(isDone).length} / ${queue.length} tuotetta. Tallenna niiden saldot Lista-välilehdeltä.`:`Laskettu ${Object.keys(counts).length} tuotetta. Yksittäisen määrän voit korjata haun kautta.`;
   $('redo').hidden=!s;
 }
 function advance(x){
@@ -301,6 +318,7 @@ function record(n){
   counts[x.key]={n,at:Date.now()};
   if(!store('counts',counts)){if(was)counts[x.key]=was;else delete counts[x.key];return}
   if(skipped[x.key]){delete skipped[x.key];store('skipped',skipped)}
+  if(chk(x)){check.done[x.key]=1;delete check.skip[x.key];store('check',check)}
   touched();advance(x);
 }
 $('pad').addEventListener('click',e=>{
@@ -313,20 +331,28 @@ $('pad').addEventListener('click',e=>{
   ui.buf=b.slice(0,24);saveUi();drawCount();
 });
 $('save').onclick=()=>record(sum(ui.buf));
-$('match').onclick=()=>record(current().stock);
+$('match').onclick=()=>record(Math.max(0,current().stock));
 $('skip').onclick=()=>{
   const x=current();
-  if(counts[x.key]){delete counts[x.key];store('counts',counts);touched();ui.buf='';saveUi();return drawCount()}
-  skipped[x.key]=1;store('skipped',skipped);advance(x);
+  if(counts[x.key]&&isDone(x)){delete counts[x.key];store('counts',counts);if(chk(x)){delete check.done[x.key];store('check',check)}touched();ui.buf='';saveUi();return drawCount()}
+  if(chk(x)){check.skip[x.key]=1;store('check',check)}else{skipped[x.key]=1;store('skipped',skipped)}
+  advance(x);
 };
 $('prev').onclick=()=>{
   const i=queue.indexOf(current());
   go(queue[i>0?i-1:ui.qpos||0]);drawCount();
 };
-$('redo').onclick=()=>{queue.forEach(x=>delete skipped[x.key]);store('skipped',skipped);go(nextOpen(0));drawCount()};
+$('redo').onclick=()=>{
+  if(check?.on){check.skip={};store('check',check)}else{queue.forEach(x=>delete skipped[x.key]);store('skipped',skipped)}
+  go(nextOpen(0));drawCount()};
+function checkOn(on){
+  if(on&&!check.on)ui.back=ui.qpos||0;
+  check.on=on;store('check',check);ui.cur=null;ui.buf='';ui.qpos=on?0:ui.back||0;saveUi();derive();
+}
+$('back').onclick=()=>{checkOn(false);show('count')};
 
 /* ---------- Haku ---------- */
-const FILTERS=[['all','Kaikki',()=>true],['open','Laskematta',x=>!counts[x.key]&&queue.includes(x)],['skip','Ohitetut',x=>skipped[x.key]&&!counts[x.key]],['done','Lasketut',x=>counts[x.key]]];
+const FILTERS=[['all','Kaikki',()=>true],['open','Laskematta',x=>!isDone(x)&&queue.includes(x)],['skip','Ohitetut',x=>isSkip(x)&&!isDone(x)],['done','Lasketut',x=>counts[x.key]]];
 let filter='all',limit=100;
 function drawList(){
   const words=fold($('q').value).split(/\s+/).filter(Boolean);
@@ -338,7 +364,7 @@ function drawList(){
   const out=res.slice(0,limit).map(x=>{
     const b=document.createElement('button'),s=document.createElement('span'),m=document.createElement('small'),v=document.createElement('b'),c=counts[x.key];
     s.textContent=x.name;m.textContent=`Saldo ${stockText(x)}, ${x.r[PRICE]} €${x.shown?'':', ei näy kaupassa'}`;s.append(m);
-    v.textContent=c?c.n:skipped[x.key]?'ohitettu':'laskematta';if(!c)v.className='no';
+    v.textContent=c?c.n:isSkip(x)?'ohitettu':'laskematta';if(!c)v.className='no';
     b.append(s,v);b.onclick=()=>{go(x);show('count')};return b});
   if(res.length>limit){const b=document.createElement('button');b.textContent=`Näytä lisää (${res.length-limit})`;b.onclick=()=>{limit+=100;drawList()};out.push(b)}
   if(!res.length){const p=document.createElement('p');p.className='soft';p.textContent=list?'Ei osumia.':'Tuo ensin tuotelista.';out.push(p)}
@@ -363,7 +389,7 @@ async function saveFile(filename,data,type){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type}));a.download=filename;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),60000);return true;
 }
-const backup=()=>JSON.stringify({inventaario:1,list,counts,skipped,prev,ids});
+const backup=()=>JSON.stringify({inventaario:1,list,counts,skipped,prev,ids,check});
 function backedUp(t){bak={at:Date.now(),n:0};store('bak',bak);drawData();$('msg').textContent=t;$('data').scrollTop=0}
 $('bk').onclick=async()=>{if(await saveFile(`inventaario-${today()}.json`,backup(),'application/json'))backedUp('Varmuuskopio tallennettu.')};
 $('bkcopy').onclick=async()=>{
@@ -375,8 +401,8 @@ function restore(t){
   const ok=d?.inventaario===1&&Array.isArray(d.list?.rows)&&d.list.rows.every(r=>Array.isArray(r)&&r.length===COLS)&&d.counts&&Object.values(d.counts).every(c=>Number.isInteger(c?.n));
   if(!ok){$('msg').textContent='Varmuuskopio on vajaa tai viallinen. Mitään ei muutettu.';$('data').scrollTop=0;return}
   const go=()=>{
-    ({list,counts}=d);skipped=d.skipped||{};prev=d.prev||{};if(Array.isArray(d.ids?.p)&&d.ids.p.every(p=>/^\d+$/.test(p?.[0])&&typeof p[1]==='string'))ids=d.ids;ui={};bak={at:Date.now(),n:0};
-    for(const[k,v]of Object.entries({list,counts,skipped,prev,ui,bak,ids}))store(k,v);
+    ({list,counts}=d);skipped=d.skipped||{};prev=d.prev||{};check=Array.isArray(d.check?.keys)&&d.check.done&&d.check.skip?d.check:null;if(Array.isArray(d.ids?.p)&&d.ids.p.every(p=>/^\d+$/.test(p?.[0])&&typeof p[1]==='string'))ids=d.ids;ui={};bak={at:Date.now(),n:0};
+    for(const[k,v]of Object.entries({list,counts,skipped,prev,ui,bak,ids,check}))store(k,v);
     derive();$('paste').value='';$('file').value='';drawData();
     $('msg').textContent=`Varmuuskopio palautettu, laskettuja tuotteita ${Object.keys(counts).length}.`;$('data').scrollTop=0;
   };
@@ -444,11 +470,15 @@ $('xlsx').onclick=async()=>{
   if(await saveFile(`inventaario-${today()}.xlsx`,xlsx([...(list.header||HEAD),...(ids?['ProductID']:[])],exportRows()),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')){$('msg').textContent='Excel-tiedosto tallennettu.';$('data').scrollTop=0}
 };
 
+const chkRows=()=>mcf().filter(x=>checkSet.has(x.key)&&check?.done[x.key]);
+$('chkon').onclick=()=>{checkOn(!check.on);show('count')};
+$('chkcsv').onclick=()=>saveBalances(chkRows(),'tarkistetut-saldot');
 // ProductStockBalance asettaa saldon, ProductStockBalanceChange lisäisi määrän vanhaan saldoon.
-$('mcf').onclick=async()=>{
-  const out=['ProductID;ProductStockBalance',...mcf().map(x=>`${x.id};${counts[x.key].n}`)].join('\r\n')+'\r\n';
-  if(await saveFile(`saldot-${today()}.csv`,out,'text/csv')){$('msg').textContent='Saldotiedosto tallennettu.';$('data').scrollTop=0}
-};
+$('mcf').onclick=()=>saveBalances(mcf(),'saldot');
+async function saveBalances(rows,name){
+  const out=['ProductID;ProductStockBalance',...rows.map(x=>`${x.id};${counts[x.key].n}`)].join('\r\n')+'\r\n';
+  if(await saveFile(`${name}-${today()}.csv`,out,'text/csv')){$('msg').textContent='Saldotiedosto tallennettu.';$('data').scrollTop=0}
+}
 
 /* ---------- Tuonti ---------- */
 function ask(text,opts){
@@ -456,7 +486,35 @@ function ask(text,opts){
   $('db').replaceChildren(...opts.map(([t,f],i)=>{const b=document.createElement('button');b.textContent=t;if(!i)b.className='main';b.onclick=()=>{$('dlg').close();f?.()};return b}));
   $('dlg').showModal();
 }
+// Muoto: ensimmäinen rivi "Tarkistuslista: otsikko", sitten "ID;nimi;saldo" tai pelkkä nimi riveittäin.
+function importCheck(t){
+  $('data').scrollTop=0;
+  if(!list){$('msg').textContent='Tuo ensin tuotelista ja vasta sitten tarkistuslista.';return}
+  const [first,...lines]=t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const keys=new Set(),miss=[],picked={};
+  for(const l of lines){
+    const m=l.match(/^(\d+);(.*);(-?\d+)$/),id=m?.[1],name=m?m[2]:l;
+    let xs=id?items.filter(x=>x.id===id):[];
+    if(!xs.length)xs=items.filter(x=>norm(x.name)===norm(name)&&!(id&&x.id));
+    if(xs.length>1&&m){
+      const same=xs.filter(x=>x.stock===+m[3]);
+      if(same.length===1){xs=same;if(same[0].pick.includes(id))picked[same[0].key]=id}
+    }
+    if(xs.length)xs.forEach(x=>keys.add(x.key));else miss.push(name);
+  }
+  if(!keys.size){$('msg').textContent='Listan tuotteita ei löytynyt tuotelistasta.';return}
+  const apply=()=>{
+    const wasOn=check?.on;
+    check={title:first.replace(/^tarkistuslista:?\s*/i,'')||'Oma lista',keys:[...keys],done:{},skip:{},on:!!wasOn,miss};
+    if(ids&&Object.keys(picked).length){ids.m={...ids.m,...picked};store('ids',ids)}
+    checkOn(true);$('paste').value='';$('file').value='';drawData();
+    $('msg').textContent=`Tarkistuslistalla on ${keys.size} tuotetta. Siirry Laske-välilehdelle. Aiemmat laskennat säilyvät.`+(miss.length?` ${miss.length} tuotetta ei löytynyt tuotelistasta.`:'');
+  };
+  if(check&&Object.keys(check.done).length)ask(`Edellisestä tarkistuslistasta on tarkistettu ${Object.keys(check.done).length} tuotetta. Aloitetaanko uusi lista? Lasketut määrät säilyvät.`,[['Peruuta'],['Aloita uusi lista',apply]]);
+  else apply();
+}
 function importText(t){
+  if(/^\uFEFF?\s*tarkistuslista/i.test(t))return importCheck(t.replace(/^\uFEFF/,''));
   if(t.trim().startsWith('{'))return restore(t.trim());
   if(/(^|[;,\t"\n\uFEFF])\s*ProductID\s*(?=[;,\t"\r\n])/.test(t.slice(0,3000)))return importIds(t);
   importList(parse(t));
@@ -465,7 +523,7 @@ function importList(p){
   if(!p.rows.length){$('msg').textContent='Tekstistä ei löytynyt tuoterivejä. Kopioi koko raportti niin, että sarakkeet tulevat mukaan.';return}
   const apply=fresh=>{
     if(fresh&&Object.keys(counts).length)prev={...prev,...counts};
-    if(fresh){counts={};skipped={};ui={}}
+    if(fresh){counts={};skipped={};ui={};check=null;store('check',null)}
     list={title:p.title,header:p.header,rows:p.rows,at:Date.now()};
     const ok=store('list',list)&&store('prev',prev)&&store('counts',counts)&&store('skipped',skipped);
     ui.cur=null;ui.qpos=0;saveUi();derive();
@@ -483,13 +541,13 @@ $('imp').onclick=()=>importText($('paste').value);
 $('file').onchange=async e=>{const f=e.target.files[0];if(f)importText(await f.text())};
 $('wipe').onclick=()=>ask('Poistetaanko lista, laskennat ja vanhat määrät tästä puhelimesta? Tätä ei voi perua.',[
   ['Peruuta'],['Poista kaikki',()=>{
-    for(const k of['list','counts','skipped','prev','ui','bak','ids'])try{localStorage.removeItem('inv.'+k)}catch{}
-    list=null;counts={};skipped={};prev={};ui={};bak={at:0,n:0};ids=null;derive();show('data');$('msg').textContent='Kaikki poistettu.'}]]);
+    for(const k of['list','counts','skipped','prev','ui','bak','ids','check'])try{localStorage.removeItem('inv.'+k)}catch{}
+    list=null;counts={};skipped={};prev={};ui={};bak={at:0,n:0};ids=null;check=null;derive();show('data');$('msg').textContent='Kaikki poistettu.'}]]);
 function drawData(){
   const out=items.filter(x=>!x.shown&&x.stock>0).length;
   $('info').textContent=list?`${list.title||'Tuotelista'}, tuotu ${day(list.at)}. Listalla ${items.length} tuotetta, joista kysytään ${queue.length}: plussasaldot ${plus}, miinus ja puuttuvat ${queue.length-plus}. Muut löytyvät haulla.`+(out?` Näistä ${out} on saldolla, vaikka ei näy kaupassa.`:''):'Ei vielä listaa. Tuo se alta, niin laskenta alkaa.';
   $('wipe').disabled=!list;$('out').hidden=!list;
-  const un=queue.filter(x=>!counts[x.key]).length;
+  const un=base.filter(x=>!counts[x.key]).length;
   $('left').textContent=`Tiedostossa ovat raportin kaikki ${items.length} tuotetta ja 12 saraketta${ids?' sekä ProductID':''}. Lasketut määrät korvaavat saldot.`+(un?` Kysyttävistä ${un} on vielä laskematta, ja niihin jää vanha saldo.`:'');
   const ready=mcf().length,left=items.filter(x=>counts[x.key]&&(x.stock===null||!x.id));
   $('mcfinfo').textContent=ids?`${idText()} Tiedostoon tulevat vain lasketut tuotteet, joilla on ID: ${ready} kpl. MyCashflow'ssa tiedosto korvaa tuotteen saldon lasketulla määrällä.`:"Tuo ensin MyCashflow'n tuote-ID:t: valitse alta CSV-tiedosto, jossa ovat kentät ProductID ja ProductName. Laskennat säilyvät.";
@@ -500,6 +558,12 @@ function drawData(){
     l.textContent=`${x.name}, ${x.r[PRICE]} €${x.shown?'':', ei näy kaupassa'}: ${counts[x.key].n} kpl. `+(x.stock===null?"Saldo ei ole käytössä MyCashflow'ssa.":x.pick.length?'Samannimisiä on useita, valitse oikea ID.':'ID puuttuu.');
     if(x.stock!==null)for(const id of x.pick){const b=document.createElement('button');b.textContent='ID '+id;b.onclick=()=>{ids.m={...ids.m,[x.key]:id};store('ids',ids);matchIds();drawData()};l.append(b)}
     return l}));
+  $('chk').hidden=!list||!check;
+  if(check){
+    const d=items.filter(x=>checkSet.has(x.key)&&check.done[x.key]).length,ok=chkRows().length;
+    $('chkinfo').textContent=`${check.title}: tarkistettu ${d} / ${checkSet.size}. `+(d?`Tiedostoon tulevat vain tarkistetut, joilla on ID: ${ok} kpl.`:'Laske-välilehti kysyy nyt vain nämä tuotteet.')+(check.miss?.length?` Tuotelistasta ei löytynyt: ${check.miss.join(', ')}.`:'');
+    $('chkcsv').hidden=!ok;$('chkon').textContent=check.on?'Jatka tavallista laskentaa':'Jatka tarkistuslistaa';
+  }
   $('bkinfo').textContent=(bak.at?`Viimeisin ${new Date(bak.at).toLocaleString('fi-FI',{dateStyle:'short',timeStyle:'short'})}. `:'Ei vielä varmuuskopiota. ')+(bak.n?`Sen jälkeen ${bak.n} muutosta. `:'')+'Selain voi tyhjentää laskennat, joten tallenna kopio aina, kun pidät tauon.';
   const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
   $('home').hidden=standalone||self!==top||!/iPhone|iPad/.test(navigator.userAgent);
