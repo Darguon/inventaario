@@ -490,7 +490,7 @@ function ask(text,opts){
 function importCheck(t){
   $('data').scrollTop=0;
   if(!list){$('msg').textContent='Tuo ensin tuotelista ja vasta sitten tarkistuslista.';return}
-  const [first,...lines]=t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  const lines=t.split(/\r?\n/).map(l=>l.trim()).filter(Boolean),first=/^tarkistuslista/i.test(lines[0])?lines.shift():'';
   const keys=new Set(),miss=[],picked={};
   for(const l of lines){
     const m=l.match(/^(\d+);(.*);(-?\d+)$/),id=m?.[1],name=m?m[2]:l;
@@ -514,7 +514,8 @@ function importCheck(t){
   else apply();
 }
 function importText(t){
-  if(/^\uFEFF?\s*tarkistuslista/i.test(t))return importCheck(t.replace(/^\uFEFF/,''));
+  // Otsikkorivi voi puuttua, jos listasta on kopioitu vain osa.
+  if(/^\uFEFF?\s*tarkistuslista/i.test(t)||/^\s*\d+;[^\t\n]+;-?\d+\s*(\n|$)/.test(t.replace(/^\uFEFF/,'')))return importCheck(t.replace(/^\uFEFF/,''));
   if(t.trim().startsWith('{'))return restore(t.trim());
   if(/(^|[;,\t"\n\uFEFF])\s*ProductID\s*(?=[;,\t"\r\n])/.test(t.slice(0,3000)))return importIds(t);
   importList(parse(t));
